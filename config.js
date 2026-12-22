@@ -221,7 +221,12 @@ export function createRuntime(ctx, config) {
     settingsCtx.on('settings/document-updated', (ns) => {
       if (ns === ENTRY_ID) {
         total = Number(valueOf(config.count)) || 0;
-        stats = parseStats(valueOf(config.hitStats));
+        // 统计有未落盘的增量时不能用配置里的旧值覆盖：countHit 写 count 也会触发
+        // 这个事件，那一刻配置里的 hitStats 还是上一次落盘的内容，覆盖就等于把
+        // 刚记下的命中丢掉（表现为统计写进去了但永远是空骨架）。
+        if (statsTimer === null) {
+          stats = parseStats(valueOf(config.hitStats));
+        }
       }
     });
   });

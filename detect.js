@@ -39,7 +39,7 @@ const FENCE = /^(```|~~~)/;
  * 也接受没有结尾 `>` 的残缺标记、相邻的多个标记，以及漏掉 DSML 命名空间的裸标签
  * （如 `</invoke>`）；行内还有其它内容时不排除。
  */
-const DSML_TOKEN = /<\/?\s*(?:｜DSML｜\s*)?(?:function_calls|tool_calls|tool_call|parameter|invoke|calls)\b(?:\s[^<>]*)?>?/giu;
+const DSML_TOKEN = /<\/?\s*(?:｜DSML｜\s*)?(?:function_calls|tool_calls|tool_call|parameter|invoke|calls)\b(?:\s[^<>]*)?\/?>?/giu;
 
 /** 这一行是否仅由 DSML 工具调用标记（或其中的残缺标记）组成。 */
 function isDSMLOnlyLine(line) {

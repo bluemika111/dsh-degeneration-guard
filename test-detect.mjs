@@ -167,9 +167,39 @@ expectHit('纯符号行不拦', '×\n×\n×\n×\n×\n', loose, false);
 }
 
 expectHit(
-  '相邻/残缺的 DSML 标记行也不拦',
-  '</｜DSML｜ calls></｜DSML｜ invoke>\n</｜DSML｜ calls\n</｜DSML｜ invocation>\n</invoke>\n</parameter>\n</invoke>\n</parameter>\n</invoke>\n',
+  '相邻/残缺/自闭合/裸 DSML 标记行也不拦',
+  [
+    '</｜DSML｜ calls></｜DSML｜ invoke>',
+    '</｜DSML｜ calls></｜DSML｜ invoke>',
+    '</｜DSML｜ calls></｜DSML｜ invoke>',
+    '</｜DSML｜ calls',
+    '</｜DSML｜ calls',
+    '</｜DSML｜ calls',
+    '<｜DSML｜ calls/>',
+    '<｜DSML｜ calls/>',
+    '<｜DSML｜ calls/>',
+    '</invoke>',
+    '</invoke>',
+    '</invoke>',
+    '</parameter>',
+    '</parameter>',
+    '</parameter>',
+  ].join('\n') + '\n',
   strict,
+  false,
+);
+
+expectHit(
+  '行内重复开启时连续 DSML 标记行不拦',
+  '</｜DSML｜ invoke></｜DSML｜ invoke></｜DSML｜ invoke>\n',
+  inline,
+  false,
+);
+
+expectHit(
+  '行内重复开启时未换行 DSML 标记不拦',
+  '</｜DSML｜ invoke></｜DSML｜ invoke></｜DSML｜ invoke>',
+  inline,
   false,
 );
 

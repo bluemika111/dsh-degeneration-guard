@@ -149,6 +149,71 @@ expectHit('数字列表不拦', '1.\n2.\n3.\n4.\n5.\n', loose, false);
 expectHit('分隔线不拦', '---\n---\n---\n---\n---\n', loose, false);
 expectHit('纯符号行不拦', '×\n×\n×\n×\n×\n', loose, false);
 
+// —— DeepSeek V4.1 的 DSML 工具调用标记不是思考复读 ——
+// 真实样本里，模型把 run_code 的 DSML 语法漏进了 reasoning；触发点是第三次
+// 出现的 </｜DSML｜ invoke> 收尾标签。协议外壳不应该进入重复窗口。
+{
+  const dsmlTail = [
+    '<｜DSML｜ parameter name="description" string="true">Check template coupling</｜DSML｜ parameter>',
+    '</｜DSML｜ invoke>',
+    '</｜DSML｜ calls>\r',
+    '</｜DSML｜ parameter>',
+    '</｜DSML｜ invoke>',
+    '</｜DSML｜ calls>\r',
+    '</｜DSML｜ invoke>',
+    '</｜DSML｜ calls>\r',
+  ].join('\n') + '\n';
+  expectHit('漏进思考段的 DSML 标记不误伤', dsmlTail, strict, false);
+}
+
+expectHit(
+  '相邻/残缺/自闭合/裸 DSML 标记行也不拦',
+  [
+    '</｜DSML｜ calls></｜DSML｜ invoke>',
+    '</｜DSML｜ calls></｜DSML｜ invoke>',
+    '</｜DSML｜ calls></｜DSML｜ invoke>',
+    '</｜DSML｜ calls',
+    '</｜DSML｜ calls',
+    '</｜DSML｜ calls',
+    '<｜DSML｜ calls/>',
+    '<｜DSML｜ calls/>',
+    '<｜DSML｜ calls/>',
+    '</invoke>',
+    '</invoke>',
+    '</invoke>',
+    '</parameter>',
+    '</parameter>',
+    '</parameter>',
+  ].join('\n') + '\n',
+  strict,
+  false,
+);
+
+expectHit(
+  '行内重复开启时连续 DSML 标记行不拦',
+  '</｜DSML｜ invoke></｜DSML｜ invoke></｜DSML｜ invoke>\n',
+  inline,
+  false,
+);
+
+expectHit(
+  '行内重复开启时未换行 DSML 标记不拦',
+  '</｜DSML｜ invoke></｜DSML｜ invoke></｜DSML｜ invoke>',
+  inline,
+  false,
+);
+
+expectHit(
+  '带 DSML 标记的真实内容复读仍拦',
+  [
+    '<｜DSML｜ parameter name="code" string="true">const value = 1;</｜DSML｜ parameter>',
+    '<｜DSML｜ parameter name="code" string="true">const value = 1;</｜DSML｜ parameter>',
+    '<｜DSML｜ parameter name="code" string="true">const value = 1;</｜DSML｜ parameter>',
+  ].join('\n') + '\n',
+  strict,
+  true,
+);
+
 // —— 阈值 2 ——
 
 expectHit(

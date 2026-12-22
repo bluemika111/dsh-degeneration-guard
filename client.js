@@ -42,6 +42,16 @@ window.__ModuleLoader__.load({
 .dg-textarea:focus,.dg-input:focus{outline:none;border-color:var(--dsw-alias-border-l4)}
 .dg-button{cursor:pointer;flex:none;height:32px;padding:0 14px;border:none;border-radius:16px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:14px;line-height:22px}
 .dg-button:hover{background:var(--dsw-alias-interactive-bg-active)}
+.dg-button--sm{height:24px;padding:0 10px;border-radius:12px;font-size:12px;line-height:18px}
+.dg-warn{color:var(--dsw-alias-state-warning-primary);font-size:12px;line-height:18px}
+.dg-statSummary{display:flex;flex-wrap:wrap;gap:6px}
+.dg-chip{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 10px;border-radius:12px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-secondary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.dg-statList{display:flex;flex-direction:column;gap:8px}
+.dg-statItem{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l2);border-radius:12px;background:transparent}
+.dg-statLine{color:var(--dsw-alias-label-primary);font-size:13px;line-height:20px;word-break:break-all}
+.dg-statMeta{color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px;font-variant-numeric:tabular-nums}
+.dg-statActions{display:inline-flex;align-items:center;gap:8px;flex:none}
+.dg-badge{display:inline-flex;align-items:center;height:24px;padding:0 10px;border-radius:12px;background:var(--dsw-alias-bg-module-platform);color:var(--dsw-alias-label-tertiary);font-size:12px;line-height:18px}
 .dg-empty{padding:10px 12px;color:var(--dsw-alias-label-caption);font-size:13px;line-height:20px}
 .dg-toast{position:fixed;right:24px;bottom:96px;z-index:9999;display:flex;align-items:center;gap:10px;max-width:360px;padding:12px 16px;border-radius:16px;background:var(--dsw-alias-bg-layer-1);border:.5px solid var(--dsw-alias-border-l2);box-shadow:0 8px 24px color-mix(in srgb, var(--dsw-alias-label-primary) 12%, transparent);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:14px;line-height:22px;animation:dg-toast-in .18s ease-out}
 .dg-toastMark{flex:none;display:inline-flex;justify-content:center;align-items:center;width:24px;height:24px;border-radius:12px;background:color-mix(in srgb, var(--dsw-alias-state-warning-primary) 18%, transparent);color:var(--dsw-alias-state-warning-primary)}
@@ -136,9 +146,148 @@ window.__ModuleLoader__.load({
       );
     }
 
+    /** 匹配 `/pattern/flags` 格式的自定义忽略正则。 */
+    const REGEX_RULE = /^\/(.+)\/([dgimsuvy]*)$/;
+
+    /** 校验忽略规则中的正则语法，返回非法行列表。 */
+    function validateIgnoreRules(raw) {
+      const invalid = [];
+      if (typeof raw !== 'string' || raw === '') {
+        return invalid;
+      }
+      const rows = raw.split(/\r?\n/);
+      for (let i = 0; i < rows.length; i += 1) {
+        const trimmed = rows[i].trim();
+        if (trimmed === '' || trimmed.startsWith('#')) {
+          continue;
+        }
+        const match = REGEX_RULE.exec(trimmed);
+        if (match !== null) {
+          const safeFlags = match[2].replace(/[gy]/g, '');
+          try {
+            new RegExp(match[1], safeFlags);
+          } catch (err) {
+            invalid.push({
+              line: i + 1,
+              raw: trimmed,
+              error: String((err && err.message) || err),
+            });
+          }
+        }
+      }
+      return invalid;
+    }
+
+    /** 取出忽略规则中的精确行集合。 */
+    function exactIgnoreSet(raw) {
+      const set = new Set();
+      if (typeof raw !== 'string' || raw === '') {
+        return set;
+      }
+      const rows = raw.split(/\r?\n/);
+      for (let i = 0; i < rows.length; i += 1) {
+        const trimmed = rows[i].trim();
+        if (trimmed === '' || trimmed.startsWith('#') || REGEX_RULE.test(trimmed)) {
+          continue;
+        }
+        set.add(trimmed);
+      }
+      return set;
+    }
+
+    /** 安全判断非数组普通对象。 */
+    function isPlainObject(value) {
+      return value !== null && typeof value === 'object' && !Array.isArray(value);
+    }
+
+    /** 解析本地统计 JSON 字符串（与 stats.js 结构一致）。 */
+    function parseStats(raw) {
+      const empty = { version: 1, items: {}, byModel: {}, byPreset: {} };
+      if (typeof raw !== 'string' || raw.trim() === '') {
+        return empty;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (!isPlainObject(parsed)) {
+          return empty;
+        }
+        return {
+          version: Number(parsed.version) || 1,
+          items: isPlainObject(parsed.items) ? parsed.items : {},
+          byModel: isPlainObject(parsed.byModel) ? parsed.byModel : {},
+          byPreset: isPlainObject(parsed.byPreset) ? parsed.byPreset : {},
+        };
+      } catch {
+        return empty;
+      }
+    }
+
+    /** 计算桶的平均命中步数（保留 1 位小数）。 */
+    function averageStep(bucket) {
+      if (!isPlainObject(bucket)) {
+        return null;
+      }
+      const count = Number(bucket.stepCount) || 0;
+      if (count <= 0) {
+        return null;
+      }
+      return Math.round(((Number(bucket.stepSum) || 0) / count) * 10) / 10;
+    }
+
+    /** 取出按 total 降序、lastAt 降序排列的 Top N 命中项。 */
+    function topHitItems(stats, limit) {
+      const max = typeof limit === 'number' ? limit : 15;
+      if (!isPlainObject(stats) || !isPlainObject(stats.items)) {
+        return [];
+      }
+      return Object.values(stats.items)
+        .filter((item) => isPlainObject(item))
+        .sort((a, b) => (Number(b.total) || 0) - (Number(a.total) || 0) || (Number(b.lastAt) || 0) - (Number(a.lastAt) || 0))
+        .slice(0, max);
+    }
+
+    /** 取计数映射中最大值对应的键。 */
+    function primaryKey(counts) {
+      if (!isPlainObject(counts)) {
+        return null;
+      }
+      let bestKey = null;
+      let bestValue = -1;
+      const entries = Object.entries(counts);
+      for (let i = 0; i < entries.length; i += 1) {
+        const key = entries[i][0];
+        const value = Number(entries[i][1]) || 0;
+        if (value > bestValue) {
+          bestValue = value;
+          bestKey = key;
+        }
+      }
+      return bestKey;
+    }
+
+    /** 在统计对象副本上递增某行的误判计数。 */
+    function markFalsePositive(stats, line) {
+      const next = parseStats(JSON.stringify(stats));
+      const key = String(line || '').trim().slice(0, 160);
+      const item = next.items[key];
+      if (!isPlainObject(item)) {
+        return next;
+      }
+      item.falsePositive = (Number(item.falsePositive) || 0) + 1;
+      const modelKey = primaryKey(item.models);
+      if (modelKey !== null && isPlainObject(next.byModel[modelKey])) {
+        next.byModel[modelKey].falsePositive = (Number(next.byModel[modelKey].falsePositive) || 0) + 1;
+      }
+      const presetKey = primaryKey(item.presets);
+      if (presetKey !== null && isPlainObject(next.byPreset[presetKey])) {
+        next.byPreset[presetKey].falsePositive = (Number(next.byPreset[presetKey].falsePositive) || 0) + 1;
+      }
+      return next;
+    }
+
     /** 设置表单：改动先留在本地，点保存才写。 */
     function Form(props) {
-      const { initial, count, onReset, onSave } = props;
+      const { initial, count, hitStats, onReset, onSave, onMarkFalsePositive, onClearStats } = props;
       const [threshold, setThreshold] = React.useState(initial.threshold);
       const [shortBonus, setShortBonus] = React.useState(initial.shortBonus ?? 1);
       const [inlineRepeat, setInlineRepeat] = React.useState(initial.inlineRepeat);
@@ -148,7 +297,15 @@ window.__ModuleLoader__.load({
       const [cooldownMax, setCooldownMax] = React.useState(initial.cooldownMax ?? 2);
       const [resumeText, setResumeText] = React.useState(initial.resumeText);
       const [resumeSummary, setResumeSummary] = React.useState(initial.resumeSummary);
+      const [ignoreRules, setIgnoreRules] = React.useState(initial.ignoreRules ?? '');
       const [note, setNote] = React.useState('');
+
+      const invalidRules = React.useMemo(() => validateIgnoreRules(ignoreRules), [ignoreRules]);
+      const ignoredExact = React.useMemo(() => exactIgnoreSet(ignoreRules), [ignoreRules]);
+      const parsedStats = React.useMemo(() => parseStats(hitStats), [hitStats]);
+      const topItems = React.useMemo(() => topHitItems(parsedStats, 15), [parsedStats]);
+      const modelEntries = Object.entries(parsedStats.byModel || {});
+      const presetEntries = Object.entries(parsedStats.byPreset || {});
 
       function save() {
         setNote('保存中…');
@@ -162,6 +319,7 @@ window.__ModuleLoader__.load({
           cooldownMax,
           resumeText,
           resumeSummary,
+          ignoreRules,
         })
           .then(() => {
             setNote('已保存');
@@ -178,6 +336,54 @@ window.__ModuleLoader__.load({
           })
           .catch((error) => {
             setNote('清零失败：' + String(error));
+          });
+      }
+
+      function ignoreItem(line) {
+        const trimmed = String(line || '').trim();
+        if (trimmed === '') {
+          return;
+        }
+        const currentSet = exactIgnoreSet(ignoreRules);
+        let nextIgnore = ignoreRules;
+        if (!currentSet.has(trimmed)) {
+          nextIgnore = nextIgnore.trim() === '' ? trimmed : nextIgnore.replace(/\s*$/, '') + '\n' + trimmed;
+        }
+        const nextStats = JSON.stringify(markFalsePositive(parsedStats, trimmed));
+        setIgnoreRules(nextIgnore);
+        onMarkFalsePositive(nextIgnore, nextStats)
+          .then(() => {
+            setNote('已标为误判并加入忽略');
+          })
+          .catch((error) => {
+            setNote('标记失败：' + String(error));
+          });
+      }
+
+      function copyStats() {
+        const text = JSON.stringify(parsedStats, null, 2);
+        const clip = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+        if (!clip || typeof clip.writeText !== 'function') {
+          setNote('当前环境不支持剪贴板复制');
+          return;
+        }
+        clip
+          .writeText(text)
+          .then(() => {
+            setNote('已复制统计 JSON');
+          })
+          .catch((error) => {
+            setNote('复制失败：' + String(error));
+          });
+      }
+
+      function clearStats() {
+        onClearStats()
+          .then(() => {
+            setNote('统计已清空');
+          })
+          .catch((error) => {
+            setNote('清空失败：' + String(error));
           });
       }
 
@@ -338,6 +544,138 @@ window.__ModuleLoader__.load({
             },
           }),
         }),
+
+        h(Row, {
+          title: '自定义忽略规则',
+          desc: '每行一条：精确整行、# 注释行、或 /pattern/flags 正则（自动剥离 g/y 标志）。命中规则的行不参与复读判定',
+          stack: true,
+          children: h(
+            React.Fragment,
+            null,
+            h('textarea', {
+              className: 'dg-textarea',
+              value: ignoreRules,
+              placeholder: '# 示例注释\n需要忽略的精确行\n/^status:\\s*ok$/i',
+              onChange: (event) => {
+                setIgnoreRules(event.target.value);
+                setNote('');
+              },
+            }),
+            invalidRules.length > 0
+              ? h(
+                  'div',
+                  { className: 'dg-warn' },
+                  '非法正则已安全降级：' +
+                    invalidRules
+                      .map((item) => '第 ' + String(item.line) + ' 行 ' + item.raw + '（' + item.error + '）')
+                      .join('；'),
+                )
+              : null,
+          ),
+        }),
+
+        h(Row, {
+          title: '复读命中统计（本地，不上传）',
+          desc: '记录最近高频命中的行、模型与 Preset 分布；所有数据仅保存在本地配置',
+          stack: true,
+          control: h(
+            'span',
+            { className: 'dg-statActions' },
+            h(
+              'button',
+              { type: 'button', className: 'dg-button dg-button--sm', onClick: copyStats },
+              '复制 JSON',
+            ),
+            h(
+              'button',
+              { type: 'button', className: 'dg-button dg-button--sm', onClick: clearStats },
+              '清空统计',
+            ),
+          ),
+          children:
+            topItems.length === 0
+              ? h('div', { className: 'dg-empty' }, '暂无命中记录')
+              : h(
+                  React.Fragment,
+                  null,
+                  modelEntries.length > 0 || presetEntries.length > 0
+                    ? h(
+                        'div',
+                        { className: 'dg-statSummary' },
+                        modelEntries.map((entry) => {
+                          const key = entry[0];
+                          const bucket = entry[1] || {};
+                          const avg = averageStep(bucket);
+                          return h(
+                            'span',
+                            { key: 'm:' + key, className: 'dg-chip' },
+                            '模型 ' + key + ' · ' + String(bucket.total || 0) + (avg !== null ? ' · 平均第 ' + String(avg) + ' 步' : ''),
+                          );
+                        }),
+                        presetEntries.map((entry) => {
+                          const key = entry[0];
+                          const bucket = entry[1] || {};
+                          const avg = averageStep(bucket);
+                          return h(
+                            'span',
+                            { key: 'p:' + key, className: 'dg-chip' },
+                            'Preset ' + key + ' · ' + String(bucket.total || 0) + (avg !== null ? ' · 平均第 ' + String(avg) + ' 步' : ''),
+                          );
+                        }),
+                      )
+                    : null,
+                  h(
+                    'div',
+                    { className: 'dg-statList' },
+                    topItems.map((item) => {
+                      const line = String(item.line || '');
+                      const alreadyIgnored = ignoredExact.has(line);
+                      const modelKeys = isPlainObject(item.models) ? Object.keys(item.models) : [];
+                      const avg = averageStep(item);
+                      return h(
+                        'div',
+                        { key: line, className: 'dg-statItem' },
+                        h(
+                          'div',
+                          { className: 'dg-rowText' },
+                          h('div', { className: 'dg-statLine' }, line),
+                          h(
+                            'div',
+                            { className: 'dg-statMeta' },
+                            '总计 ' +
+                              String(item.total || 0) +
+                              ' · 已拦 ' +
+                              String(item.blocked || 0) +
+                              ' · 冷却 ' +
+                              String(item.cooled || 0) +
+                              ' · 误判 ' +
+                              String(item.falsePositive || 0) +
+                              (avg !== null ? ' · 平均第 ' + String(avg) + ' 步' : '') +
+                              (modelKeys.length > 0 ? ' · ' + modelKeys.join(', ') : ''),
+                          ),
+                        ),
+                        h(
+                          'span',
+                          { className: 'dg-statActions' },
+                          alreadyIgnored
+                            ? h('span', { className: 'dg-badge' }, '已忽略')
+                            : h(
+                                'button',
+                                {
+                                  type: 'button',
+                                  className: 'dg-button dg-button--sm',
+                                  onClick: () => {
+                                    ignoreItem(line);
+                                  },
+                                },
+                                '标为误判并忽略',
+                              ),
+                        ),
+                      );
+                    }),
+                  ),
+                ),
+        }),
       );
     }
 
@@ -469,6 +807,7 @@ window.__ModuleLoader__.load({
           return h(Form, {
             initial: value,
             count: value.count,
+            hitStats: value.hitStats ?? '{}',
             onReset: async () => {
               await form.set('count', 0);
             },
@@ -482,6 +821,14 @@ window.__ModuleLoader__.load({
               await form.set('cooldownMax', next.cooldownMax);
               await form.set('resumeText', next.resumeText);
               await form.set('resumeSummary', next.resumeSummary);
+              await form.set('ignoreRules', next.ignoreRules);
+            },
+            onMarkFalsePositive: async (nextIgnoreRules, nextHitStats) => {
+              await form.set('ignoreRules', nextIgnoreRules);
+              await form.set('hitStats', nextHitStats);
+            },
+            onClearStats: async () => {
+              await form.set('hitStats', '{}');
             },
           });
         }

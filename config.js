@@ -10,6 +10,7 @@
  */
 
 import z from '@deepseek-ai/schemastery';
+import { parseStats, recordHitStat, stringifyStats } from './stats.js';
 
 /** profile 里本插件的条目 id，必须与 cordis.patch.yml 的 `id` 逐字一致。 */
 export const ENTRY_ID = 'dsh-degeneration-guard';
@@ -74,6 +75,12 @@ export const DEFAULT_RESUME_TEXT = [
  */
 export const DEFAULT_RESUME_SUMMARY = '复读已打断（第 {count} 次）· 已自动继续';
 
+/** 默认自定义忽略规则（空字符串表示不额外排除任何行）。 */
+export const DEFAULT_IGNORE_RULES = '';
+
+/** 默认本地复读命中统计（空 JSON 对象）。 */
+export const DEFAULT_HIT_STATS = '{}';
+
 /**
  * 标记一个字段可由设置页编辑。
  *
@@ -119,6 +126,8 @@ export const Config = z.object({
   cooldownMax: mark(z.number().default(DEFAULT_COOLDOWN_MAX)),
   resumeText: mark(z.string().default(DEFAULT_RESUME_TEXT)),
   resumeSummary: mark(z.string().default(DEFAULT_RESUME_SUMMARY)),
+  ignoreRules: mark(z.string().default(DEFAULT_IGNORE_RULES)),
+  hitStats: mark(z.string().default(DEFAULT_HIT_STATS)),
   count: mark(z.number().default(0)),
 });
 
@@ -131,6 +140,7 @@ export const Config = z.object({
  *   autoResume: boolean,
  *   resumeText: string,
  *   resumeSummary: string,
+ *   ignoreRules: string,
  * }} GuardConfig
  */
 
@@ -156,16 +166,18 @@ function snapshot(config) {
     ),
     resumeText: valueOf(config.resumeText),
     resumeSummary: valueOf(config.resumeSummary),
+    ignoreRules: String(valueOf(config.ignoreRules) ?? ''),
   };
 }
 
 /**
- * 造宿主侧运行时：取配置、记一次拦截。
+ * 造宿主侧运行时：取配置、记一次拦截、记一条本地统计。
  * @param {import('@deepseek-ai/cordis').Context} ctx - 宿主上下文。
  * @param {import('@deepseek-ai/schemastery').Type<typeof Config>} config - loader 解析后的配置。
  * @returns {{
  *   read: () => GuardConfig,
  *   countHit: () => number,
+ *   recordHit: (event: object) => object,
  * }} 运行时句柄。
  */
 export function createRuntime(ctx, config) {
@@ -173,23 +185,48 @@ export function createRuntime(ctx, config) {
 
   /** 本地计数；settings 每次落盘后与配置同步，避免连续拦截时读到旧值。 */
   let total = Number(valueOf(config.count)) || 0;
+  /** 本地命中统计；同样与 settings 保持同步。 */
+  let stats = parseStats(valueOf(config.hitStats));
 
-  let write = null;
+  let writePatch = null;
+  /**
+   * 统计写盘节流。命中可能很密集（雷霆复读时一分钟十几次），每次都把整份统计
+   * 序列化写进 cordis patch 代价太大，所以攒一小段时间合并写一次。
+   */
+  let statsTimer = null;
+  const STATS_FLUSH_MS = 5000;
+  const flushStats = () => {
+    statsTimer = null;
+    writePatch?.({ hitStats: stringifyStats(stats) });
+  };
+  ctx.effect(() => () => {
+    if (statsTimer !== null) {
+      clearTimeout(statsTimer);
+      flushStats();
+    }
+  });
+
   ctx.inject(['settings'], (settingsCtx) => {
     const settings = settingsCtx.settings;
     // 本插件自带设置活页，关掉宿主按 schema 自动生成的那一页。
     settingsCtx.effect(() => settings.configure({ auto: false }, ctx.fiber));
-    write = (count) => {
+    writePatch = (patch) => {
       // 现取 revision：表单刚写过的话，旧 revision 会被 SETTINGS_CONFLICT 拒掉。
       const revision = settings.describe().find((entry) => entry.ns === ENTRY_ID)?.revision;
-      settings.update(ENTRY_ID, { count }, revision).catch((error) => {
-        console.log(`[degeneration-guard] 写计数失败：${String(error)}`);
+      settings.update(ENTRY_ID, patch, revision).catch((error) => {
+        console.log(`[degeneration-guard] 写配置失败：${String(error)}`);
       });
     };
-    // 用户在设置页清零、或别处改了这个值时，本地计数跟着回到真相。
+    // 用户在设置页清零、清空统计或别处改了值时，本地副本跟着回到真相。
     settingsCtx.on('settings/document-updated', (ns) => {
       if (ns === ENTRY_ID) {
         total = Number(valueOf(config.count)) || 0;
+        // 统计有未落盘的增量时不能用配置里的旧值覆盖：countHit 写 count 也会触发
+        // 这个事件，那一刻配置里的 hitStats 还是上一次落盘的内容，覆盖就等于把
+        // 刚记下的命中丢掉（表现为统计写进去了但永远是空骨架）。
+        if (statsTimer === null) {
+          stats = parseStats(valueOf(config.hitStats));
+        }
       }
     });
   });
@@ -202,8 +239,20 @@ export function createRuntime(ctx, config) {
      */
     countHit() {
       total = Math.max(total, Number(valueOf(config.count)) || 0) + 1;
-      write?.(total);
+      writePatch?.({ count: total });
       return total;
+    },
+    /**
+     * 记录一次本地复读命中统计（含实际拦截与冷却放行）。
+     * @param {object} event - 命中事件。
+     * @returns {object} 更新后的统计对象。
+     */
+    recordHit(event) {
+      stats = recordHitStat(stats, event);
+      if (statsTimer === null) {
+        statsTimer = setTimeout(flushStats, STATS_FLUSH_MS);
+      }
+      return stats;
     },
   };
 }

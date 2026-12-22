@@ -60,12 +60,11 @@ function takeSlot(state, sessionId, now, config) {
  * @returns {{ model: string, preset: string, turn?: number }} 统计维度标签。
  */
 function extractMeta(options) {
-  const model =
-    options?.model ||
-    options?.modelId ||
-    options?.providerModel ||
-    (options?.provider && options?.modelName ? `${options.provider}/${options.modelName}` : '') ||
-    'unknown';
+  // GenerateOptions 上有 provider 与 model（dsh-llm 的接口声明），拼成
+  // "provider/model" 便于在统计里横向对比不同渠道的同一个模型。
+  const modelRaw = options?.model || options?.modelId || options?.providerModel || '';
+  const providerRaw = options?.provider || '';
+  const model = [providerRaw, modelRaw].filter(Boolean).join('/') || 'unknown';
   const preset = options?.preset || options?.agentPreset || options?.metadata?.preset || 'default';
   const rawTurn = options?.turn ?? options?.turnIndex;
   const turnNum = rawTurn !== undefined && rawTurn !== null ? Number(rawTurn) : NaN;

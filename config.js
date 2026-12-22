@@ -189,6 +189,23 @@ export function createRuntime(ctx, config) {
   let stats = parseStats(valueOf(config.hitStats));
 
   let writePatch = null;
+  /**
+   * 统计写盘节流。命中可能很密集（雷霆复读时一分钟十几次），每次都把整份统计
+   * 序列化写进 cordis patch 代价太大，所以攒一小段时间合并写一次。
+   */
+  let statsTimer = null;
+  const STATS_FLUSH_MS = 5000;
+  const flushStats = () => {
+    statsTimer = null;
+    writePatch?.({ hitStats: stringifyStats(stats) });
+  };
+  ctx.effect(() => () => {
+    if (statsTimer !== null) {
+      clearTimeout(statsTimer);
+      flushStats();
+    }
+  });
+
   ctx.inject(['settings'], (settingsCtx) => {
     const settings = settingsCtx.settings;
     // 本插件自带设置活页，关掉宿主按 schema 自动生成的那一页。
@@ -227,7 +244,9 @@ export function createRuntime(ctx, config) {
      */
     recordHit(event) {
       stats = recordHitStat(stats, event);
-      writePatch?.({ hitStats: stringifyStats(stats) });
+      if (statsTimer === null) {
+        statsTimer = setTimeout(flushStats, STATS_FLUSH_MS);
+      }
       return stats;
     },
   };

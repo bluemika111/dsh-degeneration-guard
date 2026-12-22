@@ -222,6 +222,18 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /** 计算桶的平均命中步数（保留 1 位小数）。 */
+    function averageStep(bucket) {
+      if (!isPlainObject(bucket)) {
+        return null;
+      }
+      const count = Number(bucket.stepCount) || 0;
+      if (count <= 0) {
+        return null;
+      }
+      return Math.round(((Number(bucket.stepSum) || 0) / count) * 10) / 10;
+    }
+
     /** 取出按 total 降序、lastAt 降序排列的 Top N 命中项。 */
     function topHitItems(stats, limit) {
       const max = typeof limit === 'number' ? limit : 15;
@@ -593,19 +605,21 @@ window.__ModuleLoader__.load({
                         modelEntries.map((entry) => {
                           const key = entry[0];
                           const bucket = entry[1] || {};
+                          const avg = averageStep(bucket);
                           return h(
                             'span',
                             { key: 'm:' + key, className: 'dg-chip' },
-                            '模型 ' + key + ' · ' + String(bucket.total || 0),
+                            '模型 ' + key + ' · ' + String(bucket.total || 0) + (avg !== null ? ' · 平均第 ' + String(avg) + ' 步' : ''),
                           );
                         }),
                         presetEntries.map((entry) => {
                           const key = entry[0];
                           const bucket = entry[1] || {};
+                          const avg = averageStep(bucket);
                           return h(
                             'span',
                             { key: 'p:' + key, className: 'dg-chip' },
-                            'Preset ' + key + ' · ' + String(bucket.total || 0),
+                            'Preset ' + key + ' · ' + String(bucket.total || 0) + (avg !== null ? ' · 平均第 ' + String(avg) + ' 步' : ''),
                           );
                         }),
                       )
@@ -617,6 +631,7 @@ window.__ModuleLoader__.load({
                       const line = String(item.line || '');
                       const alreadyIgnored = ignoredExact.has(line);
                       const modelKeys = isPlainObject(item.models) ? Object.keys(item.models) : [];
+                      const avg = averageStep(item);
                       return h(
                         'div',
                         { key: line, className: 'dg-statItem' },
@@ -635,6 +650,7 @@ window.__ModuleLoader__.load({
                               String(item.cooled || 0) +
                               ' · 误判 ' +
                               String(item.falsePositive || 0) +
+                              (avg !== null ? ' · 平均第 ' + String(avg) + ' 步' : '') +
                               (modelKeys.length > 0 ? ' · ' + modelKeys.join(', ') : ''),
                           ),
                         ),

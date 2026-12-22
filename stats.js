@@ -84,12 +84,29 @@ function primaryKey(counts) {
 }
 
 /**
- * 更新维度桶（model 或 preset）的累计计数。
+ * 计算桶（item / model / preset）的平均命中步数。
+ * @param {object | null | undefined} bucket - 含 stepSum / stepCount 的统计对象。
+ * @returns {number | null} 保留 1 位小数的平均步数；无有效步数时 null。
+ */
+export function averageStep(bucket) {
+  if (!isPlainObject(bucket)) {
+    return null;
+  }
+  const count = Number(bucket.stepCount) || 0;
+  if (count <= 0) {
+    return null;
+  }
+  return Math.round(((Number(bucket.stepSum) || 0) / count) * 10) / 10;
+}
+
+/**
+ * 更新维度桶（model 或 preset）的累计计数与步数聚合。
  * @param {Record<string, any>} buckets - 维度字典。
  * @param {string} key - 维度键。
  * @param {boolean} blocked - 是否实际拦截。
+ * @param {number | null} step - 有效步数（正数）；无则 null。
  */
-function bumpBucket(buckets, key, blocked) {
+function bumpBucket(buckets, key, blocked, step) {
   const bucket = isPlainObject(buckets[key])
     ? buckets[key]
     : { total: 0, blocked: 0, cooled: 0, falsePositive: 0 };
@@ -98,6 +115,11 @@ function bumpBucket(buckets, key, blocked) {
     bucket.blocked = (Number(bucket.blocked) || 0) + 1;
   } else {
     bucket.cooled = (Number(bucket.cooled) || 0) + 1;
+  }
+  if (step !== null) {
+    bucket.stepSum = (Number(bucket.stepSum) || 0) + step;
+    bucket.stepCount = (Number(bucket.stepCount) || 0) + 1;
+    bucket.lastStep = step;
   }
   buckets[key] = bucket;
 }
@@ -111,6 +133,8 @@ function bumpBucket(buckets, key, blocked) {
  *   fragmented?: boolean,
  *   model?: string,
  *   preset?: string,
+ *   step?: number,
+ *   turn?: number,
  *   at?: number,
  * }} event - 命中事件。
  * @returns {object} 更新后的统计对象。
@@ -131,6 +155,7 @@ export function recordHitStat(stats, event = {}) {
   const blocked = event.blocked === true;
   const fragmented = event.fragmented === true;
   const at = Number(event.at) || Date.now();
+  const step = Number.isFinite(event.step) && event.step > 0 ? Number(event.step) : null;
 
   const existing = isPlainObject(base.items[normalized])
     ? base.items[normalized]
@@ -156,6 +181,11 @@ export function recordHitStat(stats, event = {}) {
   if (fragmented) {
     existing.fragmented = (Number(existing.fragmented) || 0) + 1;
   }
+  if (step !== null) {
+    existing.stepSum = (Number(existing.stepSum) || 0) + step;
+    existing.stepCount = (Number(existing.stepCount) || 0) + 1;
+    existing.lastStep = step;
+  }
   existing.lastAt = at;
   if (!isPlainObject(existing.models)) existing.models = {};
   if (!isPlainObject(existing.presets)) existing.presets = {};
@@ -163,8 +193,8 @@ export function recordHitStat(stats, event = {}) {
   existing.presets[p] = (Number(existing.presets[p]) || 0) + 1;
   base.items[normalized] = existing;
 
-  bumpBucket(base.byModel, m, blocked);
-  bumpBucket(base.byPreset, p, blocked);
+  bumpBucket(base.byModel, m, blocked, step);
+  bumpBucket(base.byPreset, p, blocked, step);
 
   const keys = Object.keys(base.items);
   if (keys.length > MAX_STAT_ITEMS) {

@@ -6,6 +6,7 @@
 import {
   MAX_LINE_LENGTH,
   MAX_STAT_ITEMS,
+  averageStep,
   markFalsePositive,
   parseStats,
   recordHitStat,
@@ -143,6 +144,20 @@ function check(name, condition, detail = '') {
   check('topHitItems 默认返回 15 条', topDefault.length === 15, `len=${topDefault.length}`);
   check('topHitItems 限制返回 5 条', top5.length === 5, `len=${top5.length}`);
   check('topHitItems 按频次与最近时间降序', top5[0]?.line === 'item-12' && top5[1]?.line === 'item-5', JSON.stringify(top5.slice(0, 2)));
+}
+
+// 8. 步数聚合与 averageStep 计算
+{
+  let stats = parseStats('{}');
+  stats = recordHitStat(stats, { line: '步数行', blocked: true, model: 'm1', preset: 'p1', step: 2, at: 100 });
+  stats = recordHitStat(stats, { line: '步数行', blocked: false, model: 'm1', preset: 'p1', step: 5, at: 200 });
+  stats = recordHitStat(stats, { line: '无步数行', blocked: true, model: 'm2', preset: 'p2', at: 300 });
+  const item = stats.items['步数行'];
+  check('item 正确记录 stepSum/stepCount/lastStep', item?.stepSum === 7 && item?.stepCount === 2 && item?.lastStep === 5, JSON.stringify(item));
+  check('averageStep(item) 返回 3.5', averageStep(item) === 3.5, String(averageStep(item)));
+  check('averageStep(byModel.m1) 返回 3.5', averageStep(stats.byModel.m1) === 3.5);
+  check('averageStep(byPreset.p1) 返回 3.5', averageStep(stats.byPreset.p1) === 3.5);
+  check('averageStep(无步数桶) 返回 null', averageStep(stats.items['无步数行']) === null);
 }
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);

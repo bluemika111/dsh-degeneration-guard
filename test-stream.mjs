@@ -349,20 +349,29 @@ const LONG_REPEAT = ['我需要先检查服务器状态。\n', '我需要先检�
     },
   };
   const guard = createStreamGuard(state, runtime);
-  const opts = { sessionId: 'stat-1', model: 'deepseek-reasoner', preset: 'ptc' };
+  const opts = { sessionId: 'stat-1', model: 'deepseek-reasoner', preset: 'ptc', turn: 2 };
   await collect(guard(opts, () => upstream(LONG_REPEAT)));
-  await collect(guard(opts, () => upstream(LONG_REPEAT)));
+  await collect(guard({ ...opts, turn: 3 }, () => upstream(LONG_REPEAT)));
   check(
     '实际拦截调用 recordHit(blocked: true)',
-    events[0]?.blocked === true && events[0]?.model === 'deepseek-reasoner' && events[0]?.preset === 'ptc',
+    events[0]?.blocked === true &&
+      events[0]?.model === 'deepseek-reasoner' &&
+      events[0]?.preset === 'ptc' &&
+      events[0]?.step === 1 &&
+      events[0]?.turn === 2,
     JSON.stringify(events[0]),
   );
   check(
     '冷却放行调用 recordHit(blocked: false)',
-    events[1]?.blocked === false && events[1]?.model === 'deepseek-reasoner' && events[1]?.preset === 'ptc',
+    events[1]?.blocked === false &&
+      events[1]?.model === 'deepseek-reasoner' &&
+      events[1]?.preset === 'ptc' &&
+      events[1]?.step === 2 &&
+      events[1]?.turn === 3,
     JSON.stringify(events[1]),
   );
   check('冷却放行仍只计数 1 次', count === 1, `count=${count}`);
+  check('state.steps 按会话累计调用步数', state.steps?.get('stat-1') === 2, JSON.stringify(state.steps));
 }
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);

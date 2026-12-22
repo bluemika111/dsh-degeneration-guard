@@ -55,9 +55,9 @@ function takeSlot(state, sessionId, now, config) {
 }
 
 /**
- * 从 `llm/stream` options 安全提取模型与 Preset 维度。
+ * 从 `llm/stream` options 安全提取模型、Preset 与轮次维度。
  * @param {any} options - 生成选项。
- * @returns {{ model: string, preset: string }} 统计维度标签。
+ * @returns {{ model: string, preset: string, turn?: number }} 统计维度标签。
  */
 function extractMeta(options) {
   const model =
@@ -67,7 +67,31 @@ function extractMeta(options) {
     (options?.provider && options?.modelName ? `${options.provider}/${options.modelName}` : '') ||
     'unknown';
   const preset = options?.preset || options?.agentPreset || options?.metadata?.preset || 'default';
-  return { model: String(model), preset: String(preset) };
+  const rawTurn = options?.turn ?? options?.turnIndex;
+  const turnNum = rawTurn !== undefined && rawTurn !== null ? Number(rawTurn) : NaN;
+  const meta = { model: String(model), preset: String(preset) };
+  if (Number.isFinite(turnNum)) {
+    meta.turn = turnNum;
+  }
+  return meta;
+}
+
+/**
+ * 递增并返回当前会话的 LLM 调用步数。
+ * @param {{ steps?: Map<string, number> }} state - 拦截状态。
+ * @param {string | undefined} sessionId - 会话 id。
+ * @returns {number | undefined} 当前步数（从 1 开始）；无会话 id 时 undefined。
+ */
+function nextStep(state, sessionId) {
+  if (sessionId === undefined) {
+    return undefined;
+  }
+  if (!(state.steps instanceof Map)) {
+    state.steps = new Map();
+  }
+  const step = (state.steps.get(sessionId) ?? 0) + 1;
+  state.steps.set(sessionId, step);
+  return step;
 }
 
 /**
@@ -109,7 +133,7 @@ async function* guardStream(downstream, sessionId, state, runtime, meta = { mode
                 : takeSlot(state, sessionId, Date.now(), config);
             if (!slot.allowed) {
               suppressed = true;
-              runtime.recordHit?.({
+              const event = {
                 line: hit.line,
                 kind: hit.kind,
                 count: hit.count,
@@ -118,13 +142,16 @@ async function* guardStream(downstream, sessionId, state, runtime, meta = { mode
                 model: meta.model,
                 preset: meta.preset,
                 at: Date.now(),
-              });
+              };
+              if (meta.step !== undefined) event.step = meta.step;
+              if (meta.turn !== undefined) event.turn = meta.turn;
+              runtime.recordHit?.(event);
               console.log(
                 `[degeneration-guard] 冷却中，放行本次命中 | 会话=${sessionId ?? '无'} | 行=${JSON.stringify(hit.line)} | 次数=${hit.count} | 窗口内已拦=${slot.used}`,
               );
             } else {
               const count = runtime.countHit();
-              runtime.recordHit?.({
+              const event = {
                 line: hit.line,
                 kind: hit.kind,
                 count: hit.count,
@@ -133,7 +160,10 @@ async function* guardStream(downstream, sessionId, state, runtime, meta = { mode
                 model: meta.model,
                 preset: meta.preset,
                 at: Date.now(),
-              });
+              };
+              if (meta.step !== undefined) event.step = meta.step;
+              if (meta.turn !== undefined) event.turn = meta.turn;
+              runtime.recordHit?.(event);
               if (config.autoResume && sessionId !== undefined) {
                 state.pending.set(sessionId, { count, line: hit.line });
               }
@@ -174,6 +204,11 @@ export function createStreamGuard(state, runtime) {
     if (options.purpose !== undefined) {
       return next();
     }
-    return guardStream(next(), options.sessionId, state, runtime, extractMeta(options));
+    const meta = extractMeta(options);
+    const step = nextStep(state, options.sessionId);
+    if (step !== undefined) {
+      meta.step = step;
+    }
+    return guardStream(next(), options.sessionId, state, runtime, meta);
   };
 }

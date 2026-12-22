@@ -4,7 +4,7 @@
  */
 
 import fs from 'node:fs';
-import { createAnalyzer } from './detect.js';
+import { compileIgnoreRules, createAnalyzer, isCustomIgnored } from './detect.js';
 
 let failures = 0;
 
@@ -276,6 +276,100 @@ expectHit(
     Array.from({ length: 9 }, (_, i) => `${base} 第 ${i} 步：读取文件 ${i} 并检查内容。`).join('\n') + '\n';
   const text = '好的开始。\n' + filler('甲') + '好的开始。\n' + filler('乙') + '好的开始。\n';
   expectHit('窗口外的重复不累计', text, strict, false);
+}
+
+// —— 自定义忽略规则 ——
+
+{
+  const rules = [
+    '# 这是注释行',
+    '',
+    '这是需要精确忽略的长句。',
+  ].join('\n');
+  expectHit(
+    '自定义忽略：精确行忽略生效',
+    '这是需要精确忽略的长句。\n'.repeat(4),
+    { threshold: 3, inlineRepeat: false, ignoreRules: rules },
+    false,
+  );
+  expectHit(
+    '自定义忽略：# 注释行不生效',
+    '# 这是注释行\n'.repeat(3),
+    { threshold: 3, inlineRepeat: false, ignoreRules: rules },
+    true,
+  );
+}
+
+{
+  const regexRules = [
+    '/^status:\\s*ok$/i',
+    '/^repeat-g$/g',
+    '/^repeat-y$/y',
+  ].join('\n');
+  const compiled = compileIgnoreRules(regexRules);
+  if (
+    compiled.invalid.length !== 0 ||
+    !isCustomIgnored('repeat-g', compiled) ||
+    !isCustomIgnored('repeat-g', compiled) ||
+    !isCustomIgnored('repeat-y', compiled) ||
+    !isCustomIgnored('repeat-y', compiled)
+  ) {
+    failures += 1;
+    console.log('FAIL  g/y 标志剥离后连续 .test() 应稳定命中');
+  } else {
+    console.log('ok    g/y 标志剥离后连续 .test() 稳定命中');
+  }
+  expectHit(
+    '自定义忽略：/pattern/i 正则生效',
+    'STATUS: OK\n'.repeat(4),
+    { threshold: 3, inlineRepeat: false, ignoreRules: regexRules },
+    false,
+  );
+  expectHit(
+    '自定义忽略：/pattern/g 不会交替漏判',
+    'repeat-g\n'.repeat(6),
+    { threshold: 3, inlineRepeat: false, ignoreRules: regexRules },
+    false,
+  );
+}
+
+{
+  const badRules = '/[unclosed/\n合法精确忽略行。\n';
+  const compiled = compileIgnoreRules(badRules);
+  if (compiled.invalid.length !== 1 || compiled.invalid[0].line !== 1) {
+    failures += 1;
+    console.log(`FAIL  非法正则应记录到 invalid  ->  ${JSON.stringify(compiled.invalid)}`);
+  } else {
+    console.log('ok    非法正则安全降级并记录行号');
+  }
+  expectHit(
+    '非法正则不影响精确忽略',
+    '合法精确忽略行。\n'.repeat(4),
+    { threshold: 3, inlineRepeat: false, ignoreRules: badRules },
+    false,
+  );
+  expectHit(
+    '非法正则不影响正常检测',
+    '未忽略的复读长句。\n'.repeat(3),
+    { threshold: 3, inlineRepeat: false, ignoreRules: badRules },
+    true,
+  );
+}
+
+{
+  const inlineIgnore = '/^好。/';
+  expectHit(
+    'inlineRepeat 开启时：忽略规则对完整行生效',
+    '好。好。好。\n',
+    { threshold: 3, inlineRepeat: true, ignoreRules: inlineIgnore },
+    false,
+  );
+  expectHit(
+    'inlineRepeat 开启时：忽略规则对未换行 pending 生效',
+    '好。好。好。',
+    { threshold: 3, inlineRepeat: true, ignoreRules: inlineIgnore },
+    false,
+  );
 }
 
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);

@@ -172,6 +172,77 @@ function inlineRun(line, limit) {
   return null;
 }
 
+/** 匹配用户自定义的 `/pattern/flags` 正则规则。 */
+const REGEX_RULE = /^\/(.+)\/([dgimsuvy]*)$/;
+
+/**
+ * 编译多行自定义忽略规则。
+ *
+ * 规则格式：
+ * - 空行与 `#` 开头的注释行自动跳过。
+ * - `/pattern/flags` 按正则编译，自动剥离 `g`/`y` 标志防止 `.test()` 有状态交替误判。
+ * - 其余非空行按 trim 后的精确整行匹配。
+ *
+ * 非法正则不会抛错，而是记录到 `invalid` 数组供 UI 提示。
+ *
+ * @param {string} raw - 多行原始规则文本。
+ * @returns {{ exact: Set<string>, regexes: RegExp[], invalid: Array<{ line: number, raw: string, error: string }> }} 编译结果。
+ */
+export function compileIgnoreRules(raw) {
+  const exact = new Set();
+  const regexes = [];
+  const invalid = [];
+  if (typeof raw !== 'string' || raw === '') {
+    return { exact, regexes, invalid };
+  }
+  const rows = raw.split(/\r?\n/);
+  for (let i = 0; i < rows.length; i += 1) {
+    const lineNo = i + 1;
+    const trimmed = rows[i].trim();
+    if (trimmed === '' || trimmed.startsWith('#')) {
+      continue;
+    }
+    const match = REGEX_RULE.exec(trimmed);
+    if (match !== null) {
+      const pattern = match[1];
+      const safeFlags = match[2].replace(/[gy]/g, '');
+      try {
+        regexes.push(new RegExp(pattern, safeFlags));
+      } catch (err) {
+        invalid.push({
+          line: lineNo,
+          raw: trimmed,
+          error: String(err?.message ?? err),
+        });
+      }
+    } else {
+      exact.add(trimmed);
+    }
+  }
+  return { exact, regexes, invalid };
+}
+
+/**
+ * 判断一行是否命中用户自定义忽略规则。
+ * @param {string} line - 已 trim 的行文本。
+ * @param {{ exact: Set<string>, regexes: RegExp[] } | null | undefined} compiled - 编译后的规则集。
+ * @returns {boolean} true 表示应忽略该行。
+ */
+export function isCustomIgnored(line, compiled) {
+  if (!compiled) {
+    return false;
+  }
+  if (compiled.exact.has(line)) {
+    return true;
+  }
+  for (const re of compiled.regexes) {
+    if (re.test(line)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /**
  * 造一个有状态的流式分析器。
  *
@@ -190,6 +261,23 @@ export function createAnalyzer() {
   const lines = [];
   /** 是否位于代码围栏内。 */
   let fence = false;
+  /** 按原始规则字符串缓存编译结果，避免在流式热路径重复编译正则。 */
+  let cachedIgnoreRaw = '';
+  let cachedIgnore = compileIgnoreRules('');
+
+  /**
+   * 获取当前配置对应的编译后忽略规则。
+   * @param {object} config - 当前配置。
+   * @returns {{ exact: Set<string>, regexes: RegExp[], invalid: Array<object> }} 编译结果。
+   */
+  function getIgnoreRules(config) {
+    const raw = typeof config?.ignoreRules === 'string' ? config.ignoreRules : '';
+    if (raw !== cachedIgnoreRaw) {
+      cachedIgnoreRaw = raw;
+      cachedIgnore = compileIgnoreRules(raw);
+    }
+    return cachedIgnore;
+  }
 
   /**
    * 收下一整行；命中时返回命中信息。
@@ -206,7 +294,12 @@ export function createAnalyzer() {
       fence = !fence;
       return null;
     }
-    if (fence || isDecorative(line) || isDSMLOnlyLine(line)) {
+    if (
+      fence ||
+      isDecorative(line) ||
+      isDSMLOnlyLine(line) ||
+      isCustomIgnored(line, getIgnoreRules(config))
+    ) {
       return null;
     }
     if (config.inlineRepeat) {
@@ -270,7 +363,13 @@ export function createAnalyzer() {
       // 反引号刚写完、还没换行）不是复读，pending 分支以前漏了这一层。
       if (config.inlineRepeat && pending.length > 0 && pending.length <= PENDING_CHECK_LIMIT) {
         const partial = pending.trim();
-        if (partial !== '' && !FENCE.test(partial) && !isDecorative(partial) && !isDSMLOnlyLine(partial)) {
+        if (
+          partial !== '' &&
+          !FENCE.test(partial) &&
+          !isDecorative(partial) &&
+          !isDSMLOnlyLine(partial) &&
+          !isCustomIgnored(partial, getIgnoreRules(config))
+        ) {
           const inline = inlineRun(partial, PENDING_UNIT_LIMIT);
           if (inline !== null && inline.count >= config.threshold) {
             return { kind: 'inline', line: inline.unit, count: inline.count };

@@ -13,7 +13,8 @@
  *    「好。好。好。」。关闭时只认跨换行的重复，也就是只检测独立段落。
  *
  * 明确不参与判定的行：空行、代码围栏（``` / ~~~）内的行、去掉数字与标点后为空的
- * 装饰行（"1." "---" "===" ），避免把列表和分隔线当成复读。
+ * 装饰行（"1." "---" "===" ），以及仅由 DeepSeek V4.1 的 DSML 工具调用
+ * 标记组成的行（例如 `</｜DSML｜ invoke>`）；这些都不是思考内容的复读。
  */
 
 /** 保留的行数上限；窗口最大 9 行，留够余量即可。 */
@@ -30,6 +31,20 @@ const PENDING_UNIT_LIMIT = 64;
 
 /** 代码围栏起始行。 */
 const FENCE = /^(```|~~~)/;
+
+/**
+ * DeepSeek V4.1 的 DSML 工具调用协议标记（V4.1 在 calls / invoke / parameter
+ * 前有一个空格）。模型偶尔会把工具调用块漏进思考段；整行只有这些标记时，它是
+ * 协议外壳而不是思考内容——同一收尾标签出现几次不能作为「原地打转」的证据。
+ * 也接受没有结尾 `>` 的残缺标记、相邻的多个标记，以及漏掉 DSML 命名空间的裸标签
+ * （如 `</invoke>`）；行内还有其它内容时不排除。
+ */
+const DSML_TOKEN = /<\/?\s*(?:｜DSML｜\s*)?(?:function_calls|tool_calls|tool_call|parameter|invoke|calls)\b(?:\s[^<>]*)?>?/giu;
+
+/** 这一行是否仅由 DSML 工具调用标记（或其中的残缺标记）组成。 */
+function isDSMLOnlyLine(line) {
+  return line.includes('<') && line.replace(DSML_TOKEN, '').trim() === '';
+}
 
 /**
  * 行内重复的单元至少要含一个"有内容的字符"（字母、数字、汉字）。
@@ -191,7 +206,7 @@ export function createAnalyzer() {
       fence = !fence;
       return null;
     }
-    if (fence || isDecorative(line)) {
+    if (fence || isDecorative(line) || isDSMLOnlyLine(line)) {
       return null;
     }
     if (config.inlineRepeat) {
@@ -255,7 +270,7 @@ export function createAnalyzer() {
       // 反引号刚写完、还没换行）不是复读，pending 分支以前漏了这一层。
       if (config.inlineRepeat && pending.length > 0 && pending.length <= PENDING_CHECK_LIMIT) {
         const partial = pending.trim();
-        if (partial !== '' && !FENCE.test(partial) && !isDecorative(partial)) {
+        if (partial !== '' && !FENCE.test(partial) && !isDecorative(partial) && !isDSMLOnlyLine(partial)) {
           const inline = inlineRun(partial, PENDING_UNIT_LIMIT);
           if (inline !== null && inline.count >= config.threshold) {
             return { kind: 'inline', line: inline.unit, count: inline.count };

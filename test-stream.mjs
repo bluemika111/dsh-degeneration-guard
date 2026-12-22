@@ -286,5 +286,37 @@ const LONG_REPEAT = ['我需要先检查服务器状态。\n', '我需要先检�
   check('冷却上限 5：第 6 次放行', totals[6] === 5, JSON.stringify(totals));
 }
 
+// 11. DSML 协议标记重复不应触发截断
+{
+  let count = 0;
+  const state = { pending: new Map(), recent: new Map() };
+  const runtime = {
+    read: () => ({ threshold: 3, shortBonus: 1, inlineRepeat: false, autoResume: true, cooldownEnabled: true, cooldownMinutes: 10, cooldownMax: 2, resumeText: '', resumeSummary: '' }),
+    countHit: () => {
+      count += 1;
+      return count;
+    },
+  };
+  const guard = createStreamGuard(state, runtime);
+  const parts = [
+    '先看模板。\n',
+    '</｜DSML｜ parameter>\n',
+    '</｜DSML｜ invoke>\n',
+    '</｜DSML｜ calls>\n',
+    '</｜DSML｜ invoke>\n',
+    '</｜DSML｜ calls>\n',
+    '</｜DSML｜ invoke>\n',
+    '</｜DSML｜ calls>\n',
+    '再看站点数据。\n',
+  ];
+  const out = await collect(guard({ sessionId: 'dsml' }, () => upstream(parts)));
+  check(
+    'DSML 标记重复不截断、不计数',
+    out.filter((c) => c.type === 'reasoning-delta').length === parts.length && count === 0,
+    `deltas=${out.filter((c) => c.type === 'reasoning-delta').length} count=${count}`,
+  );
+  check('DSML 标记重复后正常结束', out.at(-1)?.type === 'finish');
+}
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

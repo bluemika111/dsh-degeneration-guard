@@ -55,14 +55,31 @@ function takeSlot(state, sessionId, now, config) {
 }
 
 /**
+ * 从 `llm/stream` options 安全提取模型与 Preset 维度。
+ * @param {any} options - 生成选项。
+ * @returns {{ model: string, preset: string }} 统计维度标签。
+ */
+function extractMeta(options) {
+  const model =
+    options?.model ||
+    options?.modelId ||
+    options?.providerModel ||
+    (options?.provider && options?.modelName ? `${options.provider}/${options.modelName}` : '') ||
+    'unknown';
+  const preset = options?.preset || options?.agentPreset || options?.metadata?.preset || 'default';
+  return { model: String(model), preset: String(preset) };
+}
+
+/**
  * 逐 chunk 检查思考段，命中复读时补完这段流。
  * @param {AsyncIterable<any>} downstream - 上游模型的流。
  * @param {string | undefined} sessionId - 当前会话 id；有值才登记待续跑标记。
  * @param {{ pending: Map<string, { count: number, line: string }>, recent: Map<string, number[]> }} state - 跨监听保留的拦截状态。
- * @param {{ read: () => object, countHit: () => number }} runtime - 配置与计数。
+ * @param {{ read: () => object, countHit: () => number, recordHit?: (event: object) => void }} runtime - 配置、计数与统计。
+ * @param {{ model: string, preset: string }} meta - 当前请求的模型与 Preset 维度。
  * @returns {AsyncGenerator<any>} 包装后的流。
  */
-async function* guardStream(downstream, sessionId, state, runtime) {
+async function* guardStream(downstream, sessionId, state, runtime, meta = { model: 'unknown', preset: 'default' }) {
   const analyzer = createAnalyzer();
   const iterator = downstream[Symbol.asyncIterator]();
   let accumulated = '';
@@ -92,11 +109,31 @@ async function* guardStream(downstream, sessionId, state, runtime) {
                 : takeSlot(state, sessionId, Date.now(), config);
             if (!slot.allowed) {
               suppressed = true;
+              runtime.recordHit?.({
+                line: hit.line,
+                kind: hit.kind,
+                count: hit.count,
+                fragmented: hit.fragmented === true,
+                blocked: false,
+                model: meta.model,
+                preset: meta.preset,
+                at: Date.now(),
+              });
               console.log(
                 `[degeneration-guard] 冷却中，放行本次命中 | 会话=${sessionId ?? '无'} | 行=${JSON.stringify(hit.line)} | 次数=${hit.count} | 窗口内已拦=${slot.used}`,
               );
             } else {
               const count = runtime.countHit();
+              runtime.recordHit?.({
+                line: hit.line,
+                kind: hit.kind,
+                count: hit.count,
+                fragmented: hit.fragmented === true,
+                blocked: true,
+                model: meta.model,
+                preset: meta.preset,
+                at: Date.now(),
+              });
               if (config.autoResume && sessionId !== undefined) {
                 state.pending.set(sessionId, { count, line: hit.line });
               }
@@ -128,7 +165,7 @@ async function* guardStream(downstream, sessionId, state, runtime) {
 /**
  * 造一个 `llm/stream` 监听器。
  * @param {{ pending: Map<string, { count: number, line: string }>, recent: Map<string, number[]> }} state - 跨监听保留的拦截状态。
- * @param {{ read: () => object, countHit: () => number }} runtime - 配置与计数。
+ * @param {{ read: () => object, countHit: () => number, recordHit?: (event: object) => void }} runtime - 配置、计数与统计。
  * @returns {StreamListener} 监听器；辅助调用直接透传，其余包一层复读检测。
  */
 export function createStreamGuard(state, runtime) {
@@ -137,6 +174,6 @@ export function createStreamGuard(state, runtime) {
     if (options.purpose !== undefined) {
       return next();
     }
-    return guardStream(next(), options.sessionId, state, runtime);
+    return guardStream(next(), options.sessionId, state, runtime, extractMeta(options));
   };
 }

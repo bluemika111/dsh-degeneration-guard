@@ -90,6 +90,8 @@ npx -y @deepseek-ai/dsh@latest plugin --profile desktop add dsh-degeneration-gua
 | 窗口内最多拦截 | 2 | 冷却窗口内允许的拦截次数 |
 | 拦截提示词 | 见下 | 推给模型的那一段，支持 `{count}` / `{line}` |
 | 提示摘要 | `复读已打断（第 {count} 次）· 已自动继续` | 聊天里那条折叠提示的文字，仅用户可见 |
+| 自定义忽略规则 | 空 | 多行规则：精确整行、`#` 注释、`/pattern/flags` 正则（自动剥离 `g`/`y` 标志）；命中行不进入窗口也不计入行内重复 |
+| 复读命中统计 | `{}` | 仅存本地的命中聚合统计（Top 15、模型/Preset 摘要、误判计数与一键忽略）；不产生任何网络上报 |
 
 默认拦截提示词：
 
@@ -100,6 +102,8 @@ npx -y @deepseek-ai/dsh@latest plugin --profile desktop add dsh-degeneration-gua
 ```
 
 `{count}` 是累计第几次拦截，`{line}` 是触发拦截的那一行，两处都可写进提示词与摘要。
+
+所有自定义忽略规则与命中统计仅保存在本地配置中，不产生任何网络上报。
 
 ## 拦截之后
 
@@ -126,7 +130,7 @@ npx -y @deepseek-ai/dsh@latest plugin --profile desktop add dsh-degeneration-gua
 ## 开发
 
 ```bash
-npm test          # 检测器 + 流包装两套自测，无需安装依赖
+npm test          # 检测器 + 流包装 + 统计三套自测，无需安装依赖
 ```
 
 本地以 `link:` 方式装进 profile 开发时，Node 从包的真实路径向上找不到 `@deepseek-ai/*`，

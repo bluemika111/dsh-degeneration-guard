@@ -286,5 +286,84 @@ const LONG_REPEAT = ['我需要先检查服务器状态。\n', '我需要先检�
   check('冷却上限 5：第 6 次放行', totals[6] === 5, JSON.stringify(totals));
 }
 
+// 11. 自定义忽略规则：匹配行不截断、不计数
+{
+  let count = 0;
+  let recorded = 0;
+  const state = { pending: new Map(), recent: new Map() };
+  const runtime = {
+    read: () => ({
+      threshold: 3,
+      shortBonus: 1,
+      inlineRepeat: false,
+      autoResume: true,
+      cooldownEnabled: true,
+      cooldownMinutes: 10,
+      cooldownMax: 2,
+      resumeText: '',
+      resumeSummary: '',
+      ignoreRules: '忽略我这一行。\n',
+    }),
+    countHit: () => {
+      count += 1;
+      return count;
+    },
+    recordHit: () => {
+      recorded += 1;
+    },
+  };
+  const guard = createStreamGuard(state, runtime);
+  const parts = ['忽略我这一行。\n', '忽略我这一行。\n', '忽略我这一行。\n', '正常结束。\n'];
+  const out = await collect(guard({ sessionId: 'ign-1' }, () => upstream(parts)));
+  check(
+    'ignoreRules 匹配行不截断、不计数、不记录统计',
+    out.filter((c) => c.type === 'reasoning-delta').length === parts.length && count === 0 && recorded === 0,
+    `deltas=${out.filter((c) => c.type === 'reasoning-delta').length} count=${count} recorded=${recorded}`,
+  );
+}
+
+// 12. recordHit：实际拦截 (blocked: true) 与冷却放行 (blocked: false) 均上报 model / preset
+{
+  let count = 0;
+  const events = [];
+  const state = { pending: new Map(), recent: new Map() };
+  const runtime = {
+    read: () => ({
+      threshold: 3,
+      shortBonus: 1,
+      inlineRepeat: false,
+      autoResume: true,
+      cooldownEnabled: true,
+      cooldownMinutes: 10,
+      cooldownMax: 1,
+      resumeText: '',
+      resumeSummary: '',
+      ignoreRules: '',
+    }),
+    countHit: () => {
+      count += 1;
+      return count;
+    },
+    recordHit: (event) => {
+      events.push(event);
+    },
+  };
+  const guard = createStreamGuard(state, runtime);
+  const opts = { sessionId: 'stat-1', model: 'deepseek-reasoner', preset: 'ptc' };
+  await collect(guard(opts, () => upstream(LONG_REPEAT)));
+  await collect(guard(opts, () => upstream(LONG_REPEAT)));
+  check(
+    '实际拦截调用 recordHit(blocked: true)',
+    events[0]?.blocked === true && events[0]?.model === 'deepseek-reasoner' && events[0]?.preset === 'ptc',
+    JSON.stringify(events[0]),
+  );
+  check(
+    '冷却放行调用 recordHit(blocked: false)',
+    events[1]?.blocked === false && events[1]?.model === 'deepseek-reasoner' && events[1]?.preset === 'ptc',
+    JSON.stringify(events[1]),
+  );
+  check('冷却放行仍只计数 1 次', count === 1, `count=${count}`);
+}
+
 console.log(failures === 0 ? '\nALL PASS' : `\n${failures} FAILED`);
 process.exit(failures === 0 ? 0 : 1);

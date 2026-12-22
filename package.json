@@ -13,6 +13,7 @@
     "index.js",
     "config.js",
     "detect.js",
+    "stats.js",
     "stream-guard.js",
     "resume.js",
     "turn-stopping-guard.js",
@@ -48,7 +49,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "test": "node test-detect.mjs && node test-stream.mjs",
+    "test": "node test-detect.mjs && node test-stream.mjs && node test-stats.mjs",
     "prepublishOnly": "npm test"
   },
   "dsh": {

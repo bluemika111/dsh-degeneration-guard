@@ -2,6 +2,26 @@
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 0.2.0 — 2026-12-22
+
+新增（PR #4，[@loulanrevo](https://github.com/loulanrevo) 贡献，维护者接手整理）：
+
+- **自定义忽略规则**：设置页维护一张跳过清单，支持精确行匹配、`/pattern/flags`
+  正则（自动剥离 `g`/`y` 防止状态污染）和 `#` 注释；非法正则安全降级并提示。
+  命中规则的行不进入窗口、不参与行内重复与碎片化比例计算。
+- **本地命中统计**：按命中行、模型、Preset 聚合——命中总数、实际拦截、冷却放行、
+  误判标记、平均触发步数。全部保存在本地配置，不产生网络上报。
+- 统计写盘节流：命中密集时攒 5 秒合并写一次，避免每次命中都序列化整份统计。
+- `state.steps` / `recent` / `pending` 在 `agent/disposed` 时清理。
+- `model` 维度改用 `provider/model`，便于跨渠道对比同一模型。
+
+修复：
+
+- 统计被 `countHit` 的 `settings/document-updated` 覆盖成空骨架（有未落盘增量时不回灌配置值）。
+
+已知限制：`preset` 维度暂时只能记到 `default`——`GenerateOptions` 与 `dsh-agent`
+都没有暴露当前 Preset，只有 `agent-preset/selected` 事件带这个信息。
+
 ## 0.1.8 — 2026-11-18
 
 冷却行为变成可配置：
